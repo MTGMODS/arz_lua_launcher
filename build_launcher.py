@@ -357,25 +357,33 @@ with open(MAIN_ENTRENCH_PATH, "r", encoding="utf-8") as file:
 
 check_inject = False
 
+mtg_call = '    invoke-static {p0, p0}, Lcom/arizona/launcher/MtgTools;->initialize(Landroid/app/Activity;Landroid/content/Context;)V\n\n'
+
 for i, line in enumerate(smali_lines):
-    match_toast = re.search(r'invoke-virtual {(v\d+)}, Landroid/widget/Toast;->show\(\)V', line)
-    if match_toast:
-        smali_lines.insert(i + 2, '    invoke-static {p0, p0}, Lcom/arizona/launcher/MtgTools;->initialize(Landroid/app/Activity;Landroid/content/Context;)V\n\n')
-        check_inject = True
+    if not re.match(r'^\s*\.method\s+.*\bonCreate\(Landroid/os/Bundle;\)V\s*$', line):
+        continue
+
+    method_end = next((j for j in range(i + 1, len(smali_lines)) if smali_lines[j].strip() == ".end method"), None)
+    if method_end is None:
         break
 
-if not check_inject: # FallBack
-    for i, line in enumerate(smali_lines):
-        if " onCreate(" in line:
-            for j in range(i, len(smali_lines)):
-                if "return-void" in smali_lines[j]:
-                    smali_lines.insert(j, '    invoke-static {p0, p0}, Lcom/arizona/launcher/MtgTools;->initialize(Landroid/app/Activity;Landroid/content/Context;)V\n\n')
-                    check_inject = True
-                    break
+    # Remove our previous insertion when rebuilding an already patched APK.
+    method_lines = [
+        entry for entry in smali_lines[i:method_end + 1]
+        if not re.match(r'^\s*invoke-static\s+\{[^}]+\},\s*Lcom/arizona/launcher/MtgTools;->initialize\(Landroid/app/Activity;Landroid/content/Context;\)V\s*(?:#.*)?$', entry)
+    ]
+
+    for j, entry in enumerate(method_lines):
+        if re.match(r'^\s*invoke-super(?:/range)?\s+\{\s*p0\s*(?:,\s*|\.\.\s*)p1\s*\},\s*L[^;]+;->onCreate\(Landroid/os/Bundle;\)V\s*(?:#.*)?$', entry):
+            # Later in onCreate, R8 may reuse p0 for a boolean or another value.
+            method_lines.insert(j + 1, '\n' + mtg_call)
+            smali_lines[i:method_end + 1] = method_lines
+            check_inject = True
             break
+    break
 
 if not check_inject:
-    raise RuntimeError("❌ Failed to inject MTGTools.")
+    raise RuntimeError("❌ Failed to find super.onCreate(p0, p1) for MTGTools injection.")
 
 with open(MAIN_ENTRENCH_PATH, "w", encoding="utf-8") as file:
     file.writelines(smali_lines)
