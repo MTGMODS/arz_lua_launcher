@@ -389,36 +389,14 @@ print("[INFO] 🔒 Disable client updates...")
 with open(UPDATE_SERVICE_PATH, "r", encoding="utf-8") as file:
     smali_lines = file.readlines()
 
-matches = []
+matches = [i for i, line in enumerate(smali_lines) if "needUpdateMsg" in line]
 
-for i, line in enumerate(smali_lines):
-    match = re.search(r'^\s*const-string(?:/jumbo)?\s+([vp]\d+),\s*"needUpdateMsg"\s*(?:#.*)?$', line)
-    if not match:
-        continue
-
-    key_register = match.group(1)
-    for j in range(i + 1, len(smali_lines)):
-        instruction = smali_lines[j].split("#", 1)[0].strip()
-        if instruction == ".end method":
-            break
-        if not instruction or instruction.startswith((".", ":")):
-            continue
-
-        # Patch the result parameter, leaving constant status messages alone.
-        put_boolean = re.fullmatch(
-            rf'invoke-virtual\s+\{{\s*[vp]\d+\s*,\s*{key_register}\s*,\s*(p\d+)\s*\}},\s*Landroid/os/(?:Base)?Bundle;->putBoolean\(Ljava/lang/String;Z\)V',
-            instruction
-        )
-        if put_boolean:
-            matches.append((j, put_boolean.group(1)))
-        break
-
-if len(matches) != 1:
+if len(matches) != 3:
     print("[INFO] ❌ Unexpected UpdateService structure (needUpdateMsg).")
     print("[INFO] ❌ Client updates not disabled!")
 else:
-    insert_index, value_register = matches[0]
-    smali_lines.insert(insert_index, f"    const/4 {value_register}, 0x0\n\n")
+    insert_index = matches[2]
+    smali_lines.insert(insert_index + 2, "    const/4 p3, 0x0\n\n")
 
     with open(UPDATE_SERVICE_PATH, "w", encoding="utf-8") as file:
         file.writelines(smali_lines)
