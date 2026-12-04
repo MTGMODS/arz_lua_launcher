@@ -103,7 +103,10 @@ except Exception as e:
 
 ##################################################################################################################
 
-SMALI_CLASSES = glob.glob(DECODED_DIR + "/smali_classes*")
+SMALI_CLASSES = [
+    path for path in [DECODED_DIR + "/smali", *glob.glob(DECODED_DIR + "/smali_classes*")]
+    if os.path.isdir(path)
+]
 
 SMALI_PATH = ""
 
@@ -130,15 +133,28 @@ check_find_ag_client = False
 check_connect = False
 
 for i, line in enumerate(smali_lines):
-    match1 = re.search(r'const-string(?:/jumbo)? (v\d+), "ag-client"', line)
+    match1 = re.search(r'^\s*const-string(?:/jumbo)?\s+([vp]\d+),\s*"ag-client"\s*(?:#.*)?$', line)
     if match1:
         check_find_ag_client = True
         var_name = match1.group(1)
         
-        if f"invoke-static {{{var_name}}}, Ljava/lang/System;->loadLibrary(Ljava/lang/String;)V" in smali_lines[i + 2]:
-            smali_lines.insert(i + 4, f'\n    const-string {var_name}, "neomloader"\n\n    invoke-static {{{var_name}}}, Ljava/lang/System;->loadLibrary(Ljava/lang/String;)V\n\n')
-            print("[INFO] ✅ NeoMLoader injected successfully!")
-            check_connect = True
+        # Debug directives and labels vary between clients; find the next instruction.
+        for j in range(i + 1, len(smali_lines)):
+            instruction = smali_lines[j].split("#", 1)[0].strip()
+            if instruction == ".end method":
+                break
+            if not instruction or instruction.startswith((".", ":")):
+                continue
+
+            load_call = rf'invoke-static\s+\{{\s*{var_name}\s*\}},\s*Ljava/lang/System;->loadLibrary\(Ljava/lang/String;\)V'
+            if re.fullmatch(load_call, instruction):
+                # Keep the load in the same control flow / try block as ag-client.
+                smali_lines.insert(j + 1, f'\n    const-string {var_name}, "neomloader"\n\n    invoke-static {{{var_name}}}, Ljava/lang/System;->loadLibrary(Ljava/lang/String;)V\n\n')
+                print("[INFO] ✅ NeoMLoader injected successfully!")
+                check_connect = True
+            break
+
+        if check_connect:
             break
 
 if not check_find_ag_client:
@@ -152,7 +168,7 @@ with open(GTASA_INTERNAL_PATH, "w", encoding="utf-8") as file:
 
 ##################################################################################################################
 
-smali_numbers = []
+smali_numbers = [1] if os.path.isdir(DECODED_DIR + "/smali") else []
 
 for path in SMALI_CLASSES:
     name = os.path.basename(path)
@@ -162,7 +178,7 @@ for path in SMALI_CLASSES:
             smali_numbers.append(int(num))
 
 if not smali_numbers:
-    raise RuntimeError("❌ No smali_classes folders found!")
+    raise RuntimeError("❌ No smali folders found!")
 
 LATEST_SMALI = max(smali_numbers)
 
@@ -373,14 +389,36 @@ print("[INFO] 🔒 Disable client updates...")
 with open(UPDATE_SERVICE_PATH, "r", encoding="utf-8") as file:
     smali_lines = file.readlines()
 
-matches = [i for i, line in enumerate(smali_lines) if "needUpdateMsg" in line]
+matches = []
 
-if len(matches) != 3:
+for i, line in enumerate(smali_lines):
+    match = re.search(r'^\s*const-string(?:/jumbo)?\s+([vp]\d+),\s*"needUpdateMsg"\s*(?:#.*)?$', line)
+    if not match:
+        continue
+
+    key_register = match.group(1)
+    for j in range(i + 1, len(smali_lines)):
+        instruction = smali_lines[j].split("#", 1)[0].strip()
+        if instruction == ".end method":
+            break
+        if not instruction or instruction.startswith((".", ":")):
+            continue
+
+        # Patch the result parameter, leaving constant status messages alone.
+        put_boolean = re.fullmatch(
+            rf'invoke-virtual\s+\{{\s*[vp]\d+\s*,\s*{key_register}\s*,\s*(p\d+)\s*\}},\s*Landroid/os/(?:Base)?Bundle;->putBoolean\(Ljava/lang/String;Z\)V',
+            instruction
+        )
+        if put_boolean:
+            matches.append((j, put_boolean.group(1)))
+        break
+
+if len(matches) != 1:
     print("[INFO] ❌ Unexpected UpdateService structure (needUpdateMsg).")
     print("[INFO] ❌ Client updates not disabled!")
 else:
-    insert_index = matches[2]
-    smali_lines.insert(insert_index + 2, "    const/4 p3, 0x0\n\n")
+    insert_index, value_register = matches[0]
+    smali_lines.insert(insert_index, f"    const/4 {value_register}, 0x0\n\n")
 
     with open(UPDATE_SERVICE_PATH, "w", encoding="utf-8") as file:
         file.writelines(smali_lines)
