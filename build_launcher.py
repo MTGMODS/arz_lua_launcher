@@ -201,6 +201,7 @@ def compile_java_to_smali():
         print("[INFO] ⚙️ Java -> Class...")
         subprocess.run([
             "javac", 
+            "-encoding", "UTF-8",
             "--release", "8", 
             "-Xlint:-options",
             "-nowarn",
