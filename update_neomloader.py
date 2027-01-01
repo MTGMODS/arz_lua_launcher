@@ -168,18 +168,17 @@ def commit_update(root, build):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--commit", action="store_true", help="Create a local commit containing only the three dependency files")
-    parser.add_argument("--project-dir", type=Path, default=Path(__file__).resolve().parent, help="Project directory (defaults to this script's directory)")
+    parser.add_argument("--no", action="store_true", help="Update without creating a commit")
     args = parser.parse_args()
-    root = args.project_dir.resolve()
+    root = Path(__file__).resolve().parent
 
     # Preserve bytes, including the custom manager's original encoding.
     with zipfile.ZipFile(root / "libs/neomloader.zip") as current:
         manager = current.read(MANAGER_NAME)
-    if args.commit:
+    if not args.no:
         git_root = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], cwd=root, text=True).strip()
         if Path(git_root).resolve() != root:
-            raise RuntimeError("--project-dir must be the Git repository root when using --commit")
+            raise RuntimeError("The script must be in the Git repository root when committing")
 
     with requests.Session() as session, tempfile.TemporaryDirectory(prefix="neomloader-update-", dir=root) as folder:
         staging = Path(folder).resolve()
@@ -216,7 +215,7 @@ def main():
     for relative in TARGETS:
         print(f"Updated {relative}")
     print(f"Done. NeoMLoader build {build}; {MANAGER_NAME} preserved; scriptmgr.lua excluded.")
-    if args.commit:
+    if not args.no:
         commit_update(root, build)
     else:
         print(f"No commit created. Optional commit message: Update NeoMLoader to build{build}")
